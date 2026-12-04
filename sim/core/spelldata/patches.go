@@ -7,9 +7,9 @@ import "fmt"
 // everything that reads a patched row sees the new number: the class's own abilities and the raid
 // buff or debuff versions the other specs' sims use.
 //
-// A patch names the number it expects to replace, and install panics when the row no longer holds
-// it, so a game files update that changes the same number is noticed instead of silently kept or
-// overwritten.
+// A patch names the number it expects to replace, and install panics when the row holds neither that
+// nor the patched one, so a game files update that changes the same number is noticed instead of
+// silently overwritten. A row already patched is left as it is: tests install the store again.
 type patch struct {
 	Reason string
 	Apply  func() error
@@ -52,6 +52,9 @@ func setBase(id int32, index uint8, was, to float64) func() error {
 		if e == NilEffect {
 			return fmt.Errorf("spell %d has no effect at index %d", id, index)
 		}
+		if e.BasePoints == to && e.PPL == 0 {
+			return nil
+		}
 		if e.BasePoints != was {
 			return fmt.Errorf("spell %d effect %d holds %v, expected %v", id, index, e.BasePoints, was)
 		}
@@ -68,6 +71,9 @@ func setCooldown(ms, wasMs int32, ids ...int32) func() error {
 			s := Find(id)
 			if s == Nil {
 				return fmt.Errorf("spell %d is not in the store", id)
+			}
+			if s.CooldownMs == ms {
+				continue
 			}
 			if s.CooldownMs != wasMs {
 				return fmt.Errorf("spell %d has a %d ms cooldown, expected %d", id, s.CooldownMs, wasMs)
@@ -98,6 +104,9 @@ func shareCategory(id int32, others ...int32) func() error {
 				return fmt.Errorf("spells %v do not share one cooldown category", others)
 			}
 			category, categoryMs = o.Category, o.CategoryCooldownMs
+		}
+		if s.Category == category && s.CategoryCooldownMs == categoryMs {
+			return nil
 		}
 		if s.Category != 0 {
 			return fmt.Errorf("spell %d is already in cooldown category %d", id, s.Category)

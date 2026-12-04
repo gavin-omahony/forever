@@ -867,11 +867,11 @@ export class Player<SpecType extends Spec> {
 		let debuffStats = new Stats();
 		const debuffs = this.sim.raid.getDebuffs();
 
-		// The value is spell 14325's, which HuntersMarkValue in sim/core/debuffs_auto_gen.go states.
+		// The value is spell 14325's as sim/core/spelldata/patches.go sets it (90, the game files state 143), which HuntersMarkValue in sim/core/debuffs_auto_gen.go states.
 		// Nothing exports that value to TypeScript, so this is the second place to change;
 		// TestHuntersMarkOnTheCharacterSheetMatchesTheSim holds the two together.
 		if (debuffs.huntersMark) {
-			debuffStats = debuffStats.addStat(Stat.StatRangedAttackPower, 143);
+			debuffStats = debuffStats.addStat(Stat.StatRangedAttackPower, 90);
 		}
 
 		return debuffStats;
