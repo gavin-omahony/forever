@@ -1,7 +1,7 @@
 name: Hunter preset sims
 # Sims every hunter build preset (ui/specs/hunter/dps/builds/*.siml) as the site loads it: the build over
 # defaults.siml with its own gear set and rotation, the request the site sends. Writes a table to the run's
-# summary and uploads the full results as `preset-sims`.
+# summary and uploads the full results as `preset-sims`. Each is simmed again with a Cat out.
 on:
     push:
         branches: [hunter-site]
@@ -29,33 +29,47 @@ jobs:
 
             - run: go build --tags=with_db -o "$RUNNER_TEMP/wowsimcli" ./cmd/wowsimcli
 
+            # Each preset twice: as it ships, and with a Cat out (any pet_type it sets replaced). The Cat copies sit
+            # beside the builds so their `use` lines resolve.
             - name: Sim the presets
               run: |
-                  mkdir -p preset-sims
+                  mkdir -p preset-sims/preset preset-sims/cat
                   for build in ui/specs/hunter/dps/builds/*.siml; do
                     name=$(basename "$build" .siml)
+                    cat_build="ui/specs/hunter/dps/builds/$name.cat.siml"
+                    grep -v '^  pet_type ' "$build" | sed 's/^settings:$/settings:\n  pet_type cat/' > "$cat_build"
+                    grep -c '^  pet_type cat$' "$cat_build" | grep -qx 1 || { echo "no settings block in $build"; exit 1; }
                     apl=$(grep -oE '^use "\.\./apls/[^"]+"' "$build" | sed -E 's|^use "\.\./|ui/specs/hunter/dps/|; s|"$||')
-                    jq -n --rawfile siml "$apl" --arg path "$apl" --arg settings "$build" --argjson it "$ITERATIONS" \
-                      '{siml: $siml, path: $path, settingsFile: $settings, iterations: $it, seed: 1}' > "preset-sims/$name.request.json"
-                    "$RUNNER_TEMP/wowsimcli" siml sim < "preset-sims/$name.request.json" > "preset-sims/$name.json"
-                    echo "$name: $(jq -c '{error, dps, iterations, duration}' "preset-sims/$name.json")"
+                    for variant in preset cat; do
+                      settings=$build; [ $variant = cat ] && settings=$cat_build
+                      out="preset-sims/$variant/$name"
+                      jq -n --rawfile siml "$apl" --arg path "$apl" --arg settings "$settings" --argjson it "$ITERATIONS" \
+                        '{siml: $siml, path: $path, settingsFile: $settings, iterations: $it, seed: 1}' > "$out.request.json"
+                      "$RUNNER_TEMP/wowsimcli" siml sim < "$out.request.json" > "$out.json"
+                      echo "$variant $name: $(jq -c '{error, dps, iterations}' "$out.json")"
+                    done
                   done
 
-            - name: Table
+            - name: Tables
               run: |
-                  {
-                    echo "| Preset | Talents | Gear | Rotation | DPS | Std dev | Fight (s) | Top damage (DPS) |"
-                    echo "|---|---|---|---|---:|---:|---:|---|"
-                    for f in preset-sims/*.json; do
-                      case "$f" in *.request.json) continue;; esac
-                      name=$(basename "$f" .json)
-                      apl=$(jq -r .path "preset-sims/$name.request.json" | xargs basename | sed 's/\.apl\.siml$//')
-                      jq -r --arg name "$name" --arg apl "$apl" '
-                        if .error then "| \($name) | | | \($apl) | error: \(.error | gsub("\n"; " ")) | | | |"
-                        else "| \($name) | \(.character.talents) | \(.character.gear) | \($apl) | \(.dps.mean * 10 | round / 10) | \(.dps.stdev * 10 | round / 10) | \(.duration * 10 | round / 10) | \([.spells | sort_by(-.dps)[:5][] | "\(.name // (.id | tostring))\(if .pet then " (\(.pet))" else "" end) \(.dps * 10 | round / 10)"] | join(", ")) |"
-                        end' "$f"
-                    done
-                  } | tee preset-sims/table.md >> "$GITHUB_STEP_SUMMARY"
+                  for variant in preset cat; do
+                    {
+                      if [ $variant = preset ]; then echo "### Presets as they ship"; else echo "### Every preset with a Cat out"; fi
+                      echo
+                      echo "| Preset | Rotation | DPS | Std dev | Pet DPS | Top damage (DPS) |"
+                      echo "|---|---|---:|---:|---:|---|"
+                      for f in preset-sims/$variant/*.json; do
+                        case "$f" in *.request.json) continue;; esac
+                        name=$(basename "$f" .json)
+                        apl=$(jq -r .path "preset-sims/$variant/$name.request.json" | xargs basename | sed 's/\.apl\.siml$//')
+                        jq -r --arg name "$name" --arg apl "$apl" '
+                          if .error then "| \($name) | \($apl) | error: \(.error | gsub("\n"; " ")) | | | |"
+                          else "| \($name) | \($apl) | \(.dps.mean * 10 | round / 10) | \(.dps.stdev * 10 | round / 10) | \([.spells[] | select(.pet) | .dps] | add // 0 | round) | \([.spells | sort_by(-.dps)[:5][] | "\(.name // (.id | tostring))\(if .pet then " (\(.pet))" else "" end) \(.dps * 10 | round / 10)"] | join(", ")) |"
+                          end' "$f"
+                      done
+                      echo
+                    } | tee "preset-sims/$variant/table.md" >> "$GITHUB_STEP_SUMMARY"
+                  done
 
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
