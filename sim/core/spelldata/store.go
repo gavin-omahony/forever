@@ -47,6 +47,7 @@ func install(rows []Spell, rowCurves map[int32][][]float64, rowHandTriggers map[
 	curves = rowCurves
 	handTriggers = rowHandTriggers
 	setSpells(rows)
+	applyPatches()
 }
 
 // Tests build their rows by hand and swap them in here too. The indices are rebuilt, the curves and
