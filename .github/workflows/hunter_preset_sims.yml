@@ -1,7 +1,7 @@
 name: Hunter preset sims
 # Sims every hunter build preset (ui/specs/hunter/dps/builds/*.siml) as the site loads it: the build over
 # defaults.siml with its own gear set and rotation, the request the site sends. Writes a table to the run's
-# summary and uploads the full results as `preset-sims`. Each is simmed on 1 to 5 targets.
+# summary and uploads the full results as `preset-sims`. Each is simmed on 1 to 3 targets.
 on:
     push:
         branches: [hunter-site]
@@ -14,7 +14,7 @@ jobs:
             contents: read
         env:
             ITERATIONS: 3000
-            TARGETS: 1 2 3 4 5
+            TARGETS: 1 2 3
         steps:
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
@@ -30,7 +30,7 @@ jobs:
 
             - run: go build --tags=with_db -o "$RUNNER_TEMP/wowsimcli" ./cmd/wowsimcli
 
-            # Each preset as it ships, on 1 to 5 targets. Target 1 is defaults.siml's encounter as the site loads it; for N > 1
+            # Each preset as it ships, on 1 to 3 targets. Target 1 is defaults.siml's encounter as the site loads it; for N > 1
             # a copy of the build carries that encounter with its target listed N times, beside the builds so its `use`
             # lines resolve.
             - name: Sim the presets
