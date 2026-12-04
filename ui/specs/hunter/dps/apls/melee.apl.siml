@@ -26,7 +26,7 @@ priority:
   /// Start of the fight and back from the Sting: walk into melee, shooting on the way without losing an Auto Shot.
   group "Walk in" if self.unit_distance > $melee_range
   cast explosive_trap if number_targets >= 2
-  cast immolation_trap
+  cast immolation_trap if number_targets < 2
   cast mongoose_bite
   cast strider_kick
   cast summon_hawk if $use_summon_hawk

@@ -1,7 +1,7 @@
 name: Hunter preset sims
 # Sims every hunter build preset (ui/specs/hunter/dps/builds/*.siml) as the site loads it: the build over
 # defaults.siml with its own gear set and rotation, the request the site sends. Writes a table to the run's
-# summary and uploads the full results as `preset-sims`. Each is simmed on one target and on two.
+# summary and uploads the full results as `preset-sims`. Each is simmed on 1 to 5 targets.
 on:
     push:
         branches: [hunter-site]
@@ -14,6 +14,7 @@ jobs:
             contents: read
         env:
             ITERATIONS: 3000
+            TARGETS: 1 2 3 4 5
         steps:
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
@@ -29,17 +30,22 @@ jobs:
 
             - run: go build --tags=with_db -o "$RUNNER_TEMP/wowsimcli" ./cmd/wowsimcli
 
-            # Each preset twice, as it ships: on defaults.siml's one target, and on two. The two-target copy carries
-            # defaults.siml's encounter with its target listed twice; it sits beside the builds so its `use` lines resolve.
+            # Each preset as it ships, on 1 to 5 targets. Target 1 is defaults.siml's encounter as the site loads it; for N > 1
+            # a copy of the build carries that encounter with its target listed N times, beside the builds so its `use`
+            # lines resolve.
             - name: Sim the presets
               run: |
-                  mkdir -p preset-sims/preset preset-sims/two_targets
                   for build in ui/specs/hunter/dps/builds/*.siml; do
+                    case "$build" in *_[0-9]t.siml) continue;; esac
                     name=$(basename "$build" .siml)
-                    two_build="ui/specs/hunter/dps/builds/${name}_2t.siml"
-                    python3 - "$build" ui/specs/hunter/dps/defaults.siml "$two_build" <<'EOF'
+                    apl=$(grep -oE '^use "\.\./apls/[^"]+"' "$build" | sed -E 's|^use "\.\./|ui/specs/hunter/dps/|; s|"$||')
+                    for n in $TARGETS; do
+                      settings=$build
+                      if [ "$n" -gt 1 ]; then
+                        settings="ui/specs/hunter/dps/builds/${name}_${n}t.siml"
+                        python3 - "$build" ui/specs/hunter/dps/defaults.siml "$settings" "$n" <<'EOF'
                   import re, sys
-                  build, defaults, out = sys.argv[1:]
+                  build, defaults, out, n = sys.argv[1:]
                   text = open(build, encoding='utf-8').read()
                   if re.search(r'^encounter:', text, re.M):
                       sys.exit(f'{build} has an encounter of its own')
@@ -47,42 +53,38 @@ jobs:
                   target = re.search(r'^  targets\(.*?\)$(?=\n  [a-z]|\Z)', enc, re.M | re.S)
                   if not target or enc.count('  targets(') != 1:
                       sys.exit('defaults.siml has not one target')
-                  second = target.group(0).replace('name="Raid Target"', 'name="Raid Target 2"')
-                  enc = enc[:target.end()] + '\n' + second + enc[target.end():]
+                  more = ''.join('\n' + target.group(0).replace('name="Raid Target"', f'name="Raid Target {i}"') for i in range(2, int(n) + 1))
+                  enc = enc[:target.end()] + more + enc[target.end():]
                   open(out, 'w', encoding='utf-8').write(text.rstrip('\n') + '\n\n' + enc + '\n')
                   EOF
-                    grep -c '^  targets(' "$two_build" | grep -qx 2 || { echo "the two-target copy of $build has not two targets"; exit 1; }
-                    apl=$(grep -oE '^use "\.\./apls/[^"]+"' "$build" | sed -E 's|^use "\.\./|ui/specs/hunter/dps/|; s|"$||')
-                    for variant in preset two_targets; do
-                      settings=$build; [ $variant = two_targets ] && settings=$two_build
-                      out="preset-sims/$variant/$name"
+                        grep -c '^  targets(' "$settings" | grep -qx "$n" || { echo "the $n-target copy of $build has the wrong target count"; exit 1; }
+                      fi
+                      mkdir -p "preset-sims/${n}t"
+                      out="preset-sims/${n}t/$name"
                       jq -n --rawfile siml "$apl" --arg path "$apl" --arg settings "$settings" --argjson it "$ITERATIONS" \
                         '{siml: $siml, path: $path, settingsFile: $settings, iterations: $it, seed: 1}' > "$out.request.json"
                       "$RUNNER_TEMP/wowsimcli" siml sim < "$out.request.json" > "$out.json"
-                      echo "$variant $name: $(jq -c '{error, dps, iterations}' "$out.json")"
+                      echo "${n}t $name: $(jq -c '{error, dps, iterations}' "$out.json")"
                     done
                   done
 
-            - name: Tables
+            - name: Table
               run: |
-                  for variant in preset two_targets; do
-                    {
-                      if [ $variant = preset ]; then echo "### Presets as they ship, one target"; else echo "### Presets as they ship, two targets"; fi
-                      echo
-                      echo "| Preset | Rotation | DPS | Std dev | Pet DPS | Top damage (DPS) |"
-                      echo "|---|---|---:|---:|---:|---|"
-                      for f in preset-sims/$variant/*.json; do
-                        case "$f" in *.request.json) continue;; esac
-                        name=$(basename "$f" .json)
-                        apl=$(jq -r .path "preset-sims/$variant/$name.request.json" | xargs basename | sed 's/\.apl\.siml$//')
-                        jq -r --arg name "$name" --arg apl "$apl" '
-                          if .error then "| \($name) | \($apl) | error: \(.error | gsub("\n"; " ")) | | | |"
-                          else "| \($name) | \($apl) | \(.dps.mean * 10 | round / 10) | \(.dps.stdev * 10 | round / 10) | \([.spells[] | select(.pet) | .dps] | add // 0 | round) | \([.spells | sort_by(-.dps)[:5][] | "\(.name // (.id | tostring))\(if .pet then " (\(.pet))" else "" end) \(.dps * 10 | round / 10)"] | join(", ")) |"
-                          end' "$f"
+                  {
+                    echo "### DPS by target count (presets as they ship)"
+                    echo
+                    printf '| Preset |'; for n in $TARGETS; do printf ' %s |' "${n}t"; done; echo
+                    printf '|---|'; for n in $TARGETS; do printf -- '---:|'; done; echo
+                    for f in preset-sims/1t/*.json; do
+                      case "$f" in *.request.json) continue;; esac
+                      name=$(basename "$f" .json)
+                      printf '| %s |' "$name"
+                      for n in $TARGETS; do
+                        printf ' %s |' "$(jq -r 'if .error then "error" else (.dps.mean * 10 | round / 10 | tostring) end' "preset-sims/${n}t/$name.json")"
                       done
                       echo
-                    } | tee "preset-sims/$variant/table.md" >> "$GITHUB_STEP_SUMMARY"
-                  done
+                    done
+                  } | tee preset-sims/table.md >> "$GITHUB_STEP_SUMMARY"
 
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:

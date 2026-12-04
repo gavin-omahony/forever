@@ -21,7 +21,7 @@ priority:
   cast strider_kick
   cast mongoose_bite
   cast explosive_trap if in_melee and number_targets >= 2
-  cast immolation_trap if in_melee
+  cast immolation_trap if in_melee and number_targets < 2
   /// Wing Clip only when no other melee cooldown comes up soon.
   cast wing_clip if melee_cooldowns_off
   /// Start of the fight, before the first weave: get to my spot without losing an Auto Shot.
