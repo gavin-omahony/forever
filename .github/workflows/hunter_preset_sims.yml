@@ -36,7 +36,7 @@ jobs:
                   mkdir -p preset-sims/preset preset-sims/cat
                   for build in ui/specs/hunter/dps/builds/*.siml; do
                     name=$(basename "$build" .siml)
-                    cat_build="ui/specs/hunter/dps/builds/$name.cat.siml"
+                    cat_build="ui/specs/hunter/dps/builds/${name}_cat.siml"
                     grep -v '^  pet_type ' "$build" | sed 's/^settings:$/settings:\n  pet_type cat/' > "$cat_build"
                     grep -c '^  pet_type cat$' "$cat_build" | grep -qx 1 || { echo "no settings block in $build"; exit 1; }
                     apl=$(grep -oE '^use "\.\./apls/[^"]+"' "$build" | sed -E 's|^use "\.\./|ui/specs/hunter/dps/|; s|"$||')
