@@ -1,7 +1,7 @@
 name: Hunter preset sims
 # Sims every hunter build preset (ui/specs/hunter/dps/builds/*.siml) as the site loads it: the build over
 # defaults.siml with its own gear set and rotation, the request the site sends. Writes a table to the run's
-# summary and uploads the full results as `preset-sims`. Each is simmed again with a Cat out.
+# summary and uploads the full results as `preset-sims`. Each is simmed on one target and on two.
 on:
     push:
         branches: [hunter-site]
@@ -29,19 +29,32 @@ jobs:
 
             - run: go build --tags=with_db -o "$RUNNER_TEMP/wowsimcli" ./cmd/wowsimcli
 
-            # Each preset twice: as it ships, and with a Cat out (any pet_type it sets replaced). The Cat copies sit
-            # beside the builds so their `use` lines resolve.
+            # Each preset twice, as it ships: on defaults.siml's one target, and on two. The two-target copy carries
+            # defaults.siml's encounter with its target listed twice; it sits beside the builds so its `use` lines resolve.
             - name: Sim the presets
               run: |
-                  mkdir -p preset-sims/preset preset-sims/cat
+                  mkdir -p preset-sims/preset preset-sims/two_targets
                   for build in ui/specs/hunter/dps/builds/*.siml; do
                     name=$(basename "$build" .siml)
-                    cat_build="ui/specs/hunter/dps/builds/${name}_cat.siml"
-                    grep -v '^  pet_type ' "$build" | sed 's/^settings:$/settings:\n  pet_type cat/' > "$cat_build"
-                    grep -c '^  pet_type cat$' "$cat_build" | grep -qx 1 || { echo "no settings block in $build"; exit 1; }
+                    two_build="ui/specs/hunter/dps/builds/${name}_2t.siml"
+                    python3 - "$build" ui/specs/hunter/dps/defaults.siml "$two_build" <<'EOF'
+                  import re, sys
+                  build, defaults, out = sys.argv[1:]
+                  text = open(build, encoding='utf-8').read()
+                  if re.search(r'^encounter:', text, re.M):
+                      sys.exit(f'{build} has an encounter of its own')
+                  enc = re.search(r'^encounter:\n(?:(?:  |\n).*\n?)*', open(defaults, encoding='utf-8').read(), re.M).group(0).rstrip('\n')
+                  target = re.search(r'^  targets\(.*?\)$(?=\n  [a-z]|\Z)', enc, re.M | re.S)
+                  if not target or enc.count('  targets(') != 1:
+                      sys.exit('defaults.siml has not one target')
+                  second = target.group(0).replace('name="Raid Target"', 'name="Raid Target 2"')
+                  enc = enc[:target.end()] + '\n' + second + enc[target.end():]
+                  open(out, 'w', encoding='utf-8').write(text.rstrip('\n') + '\n\n' + enc + '\n')
+                  EOF
+                    grep -c '^  targets(' "$two_build" | grep -qx 2 || { echo "the two-target copy of $build has not two targets"; exit 1; }
                     apl=$(grep -oE '^use "\.\./apls/[^"]+"' "$build" | sed -E 's|^use "\.\./|ui/specs/hunter/dps/|; s|"$||')
-                    for variant in preset cat; do
-                      settings=$build; [ $variant = cat ] && settings=$cat_build
+                    for variant in preset two_targets; do
+                      settings=$build; [ $variant = two_targets ] && settings=$two_build
                       out="preset-sims/$variant/$name"
                       jq -n --rawfile siml "$apl" --arg path "$apl" --arg settings "$settings" --argjson it "$ITERATIONS" \
                         '{siml: $siml, path: $path, settingsFile: $settings, iterations: $it, seed: 1}' > "$out.request.json"
@@ -52,9 +65,9 @@ jobs:
 
             - name: Tables
               run: |
-                  for variant in preset cat; do
+                  for variant in preset two_targets; do
                     {
-                      if [ $variant = preset ]; then echo "### Presets as they ship"; else echo "### Every preset with a Cat out"; fi
+                      if [ $variant = preset ]; then echo "### Presets as they ship, one target"; else echo "### Presets as they ship, two targets"; fi
                       echo
                       echo "| Preset | Rotation | DPS | Std dev | Pet DPS | Top damage (DPS) |"
                       echo "|---|---|---:|---:|---:|---|"
