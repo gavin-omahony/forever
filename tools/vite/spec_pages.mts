@@ -82,7 +82,9 @@ export function discoverSpecPages(uiRoot: string): string[] {
 }
 
 export function specPages(uiRoot: string): Plugin {
-	const specs = discoverSpecPages(uiRoot);
+	// SPEC_PAGES (comma-separated `<class>/<spec>`) builds only those pages, e.g. SPEC_PAGES=hunter/dps.
+	const only = (process.env.SPEC_PAGES ?? '').split(',').map(s => s.trim()).filter(Boolean);
+	const specs = discoverSpecPages(uiRoot).filter(spec => !only.length || only.includes(spec));
 	if (!specs.length) throw new Error(`spec-pages: no spec pages found under ${path.join(uiRoot, 'specs')}.`);
 	const templatePath = path.resolve(uiRoot, SPEC_PAGE_TEMPLATE);
 	const localesRoot = path.resolve(uiRoot, '../assets/locales');

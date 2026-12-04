@@ -1,0 +1,82 @@
+name: Hunter site
+# Builds the site with only the hunter page (SPEC_PAGES) and uploads dist as the artifact
+# `hunter-site`, ready for `wrangler pages deploy dist`. The deploy itself is done by hand.
+on:
+    push:
+        branches: [hunter-site]
+    workflow_dispatch:
+jobs:
+    build:
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        permissions:
+            contents: read
+        steps:
+            - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+              with:
+                  fetch-depth: 0
+                  filter: blob:none
+
+            - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+              with:
+                  go-version: 1.27.x
+
+            - uses: ./.github/actions/setup-protoc
+
+            - run: go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+
+            - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+              with:
+                  node-version: 26
+                  cache: npm
+
+            - run: npm ci
+
+            - run: make ui/generated/proto/api.ts go-to-ts
+
+            - name: Build wowsimcli for the SIML imports
+              run: |
+                  go build -o "$RUNNER_TEMP/wowsimcli" ./cmd/wowsimcli
+                  echo "WOWSIMCLI=$RUNNER_TEMP/wowsimcli" >> "$GITHUB_ENV"
+
+            - name: Decode the game files icons
+              uses: ./.github/actions/game-files-icons
+              continue-on-error: true
+              timeout-minutes: 10
+
+            - run: sudo apt-get update && sudo apt-get install -y binaryen
+
+            - name: Build
+              env:
+                  SPEC_PAGES: hunter/dps
+                  BUILD_COMMIT: ${{ github.sha }}
+              run: make dist/forever/.dirstamp
+
+            # Only the hunter page exists: the bare host, the landing page and every other spec's
+            # URL go to it.
+            - name: Redirects
+              run: |
+                  rm -f dist/forever/index.html
+                  {
+                    echo "/ /forever/hunter/dps/ 302"
+                    echo "/forever /forever/hunter/dps/ 302"
+                    echo "/forever/ /forever/hunter/dps/ 302"
+                    echo "/forever/index.html /forever/hunter/dps/ 302"
+                    for d in ui/specs/*/*/; do
+                      spec="${d#ui/specs/}"; spec="${spec%/}"
+                      [ "$spec" = hunter/dps ] && continue
+                      echo "/forever/$spec /forever/hunter/dps/ 302"
+                      echo "/forever/$spec/ /forever/hunter/dps/ 302"
+                    done
+                  } > dist/_redirects
+                  cat dist/_redirects
+                  find dist -maxdepth 3 -name index.html
+                  du -sh dist
+
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: hunter-site
+                  path: dist
+                  include-hidden-files: true
+                  if-no-files-found: error
+                  retention-days: 7
