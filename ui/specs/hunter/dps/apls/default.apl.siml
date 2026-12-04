@@ -20,6 +20,7 @@ priority:
   cast raptor_strike
   cast strider_kick
   cast mongoose_bite
+  cast explosive_trap if in_melee and number_targets >= 2
   cast immolation_trap if in_melee
   cast wing_clip if not spell(strider_kick).is_known or spell(strider_kick).time_to_ready > 1.5s
   multidot(serpent_sting, max_dots=2, max_overlap=none)
