@@ -14,7 +14,7 @@ priority:
   autocast_other_cooldowns
   cast hunters_mark if not target.aura(hunters_mark).is_active
   cast aimed_shot
-  cast serpent_sting if not dot(serpent_sting).is_active
+  multidot(serpent_sting, max_dots=2, max_overlap=none)
   cast arcane_shot if spell(aimed_shot).time_to_ready > 0.5s
   start_attack
   cast raptor_strike
